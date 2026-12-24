@@ -29,6 +29,9 @@ VALID_GRADES = ["A", "B", "C", "S", "F"]
 GRADE_COLORS = {"A": "#2E7D32", "B": "#66BB6A",
                 "C": "#FFCA28", "S": "#FB8C00", "F": "#E53935"}
 
+# Attempt selector options: 1, 2, or "All" (Attempt 1 + Attempt 2 combined)
+ATTEMPT_OPTIONS = [1, 2, "All"]
+
 SUBJECT_CODE_MAP = {
     "1T": "Physics", "2T": "Chemistry", "7T": "Mathematics", "8T": "Agricultural Science",
     "9T": "Biology", "10T": "Combined Mathematics", "20T": "ICT", "21T": "Economics",
@@ -96,11 +99,22 @@ def parse_data(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _filter_attempt(df: pd.DataFrame, attempt) -> pd.DataFrame:
+    """Filter a raw result frame by the attempt selector value.
+
+    attempt may be 1, 2, or "All". For "All", rows from both
+    Attempt 1 and Attempt 2 are kept.
+    """
+    if attempt == "All":
+        return df[df["ATTEMPT"].isin([1, 2])].copy()
+    return df[df["ATTEMPT"] == attempt].copy()
+
+
 @st.cache_data(show_spinner="Reading Excel file…")
 def load_data(path_str: str, mtime: float, exclude_census: bool,
-              attempt: int) -> pd.DataFrame:
+              attempt) -> pd.DataFrame:
     df = pd.read_excel(path_str)
-    df = df[df["ATTEMPT"] == attempt].copy()
+    df = _filter_attempt(df, attempt)
     if exclude_census:
         df = df[df["CENSUS_NO"] != 16179].copy()
     return parse_data(df)
@@ -108,9 +122,9 @@ def load_data(path_str: str, mtime: float, exclude_census: bool,
 
 @st.cache_data(show_spinner="Reading uploaded file…")
 def load_uploaded(data: bytes, exclude_census: bool,
-                  attempt: int) -> pd.DataFrame:
+                  attempt) -> pd.DataFrame:
     df = pd.read_excel(io.BytesIO(data))
-    df = df[df["ATTEMPT"] == attempt].copy()
+    df = _filter_attempt(df, attempt)
     if exclude_census:
         df = df[df["CENSUS_NO"] != 16179].copy()
     return parse_data(df)
@@ -263,12 +277,15 @@ exclude_census = st.sidebar.checkbox("Exclude census no. 16179", value=True)
 
 attempt = st.sidebar.radio(
     "Attempt",
-    options=[1, 2],
+    options=ATTEMPT_OPTIONS,
     index=0,
-    format_func=lambda a: f"Attempt {a}",
-    horizontal=True,
-    help="Attempt 1 = first sitting. Attempt 2 = repeat candidates.",
+    format_func=lambda a: "All (Attempt 1 + 2)" if a == "All" else f"Attempt {a}",
+    help="Choose Attempt 1, Attempt 2, or All to combine both sittings.",
 )
+
+# Human-readable label used in the header and export filenames
+attempt_label = "All (Attempt 1 + 2)" if attempt == "All" else f"Attempt {attempt}"
+attempt_slug = "All" if attempt == "All" else f"Attempt{attempt}"
 
 try:
     if uploaded is not None:
@@ -289,7 +306,11 @@ except Exception as e:  # noqa: BLE001
 
 if raw.empty:
     st.title("Advanced Level Results Dashboard")
-    st.warning(f"No **Attempt {attempt}** records found in **{source_name}**.")
+    if attempt == "All":
+        st.warning(
+            f"No **Attempt 1 or Attempt 2** records found in **{source_name}**.")
+    else:
+        st.warning(f"No **Attempt {attempt}** records found in **{source_name}**.")
     st.stop()
 
 st.sidebar.divider()
@@ -329,7 +350,7 @@ streams_only = zone_df[zone_df["ZONE"] != "ZONE SUMMARY"]
 # ------------------------------------------------------------------
 st.title("Advanced Level Results Dashboard")
 st.caption(
-    f"Source: **{source_name}** · Attempt **{attempt}** · "
+    f"Source: **{source_name}** · **{attempt_label}** · "
     f"{len(df):,} candidates · {df['SCHOOL CODE'].nunique():,} schools"
 )
 
@@ -490,13 +511,18 @@ with tab_data:
         "School_Subject_Summary": subj_school,
     })
     e1, e2 = st.columns(2)
-    e1.download_button("⬇️ Full Excel report (all sheets)", report,
-                       file_name=f"AL2025_Comprehensive_Summary_Attempt{attempt}.xlsx",
-                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                       width="stretch")
-    e2.download_button("⬇️ Cleaned data (CSV)", df.to_csv(index=False).encode("utf-8"),
-                       file_name=f"AL2025_cleaned_Attempt{attempt}.csv", mime="text/csv",
-                       width="stretch")
+    e1.download_button(
+        "⬇️ Full Excel report (all sheets)", report,
+        file_name=f"AL2025_Comprehensive_Summary_{attempt_slug}.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        width="stretch",
+    )
+    e2.download_button(
+        "⬇️ Cleaned data (CSV)", df.to_csv(index=False).encode("utf-8"),
+        file_name=f"AL2025_cleaned_{attempt_slug}.csv",
+        mime="text/csv",
+        width="stretch",
+    )
     st.subheader("Cleaned data")
     # Mixed-type columns (e.g. numbers mixed with "+") break Arrow, so show them as text
     display_df = df.copy()
