@@ -97,18 +97,20 @@ def parse_data(df: pd.DataFrame) -> pd.DataFrame:
 
 
 @st.cache_data(show_spinner="Reading Excel file…")
-def load_data(path_str: str, mtime: float, exclude_census: bool) -> pd.DataFrame:
+def load_data(path_str: str, mtime: float, exclude_census: bool,
+              attempt: int) -> pd.DataFrame:
     df = pd.read_excel(path_str)
-    df = df[df["ATTEMPT"] == 1].copy()
+    df = df[df["ATTEMPT"] == attempt].copy()
     if exclude_census:
         df = df[df["CENSUS_NO"] != 16179].copy()
     return parse_data(df)
 
 
 @st.cache_data(show_spinner="Reading uploaded file…")
-def load_uploaded(data: bytes, exclude_census: bool) -> pd.DataFrame:
+def load_uploaded(data: bytes, exclude_census: bool,
+                  attempt: int) -> pd.DataFrame:
     df = pd.read_excel(io.BytesIO(data))
-    df = df[df["ATTEMPT"] == 1].copy()
+    df = df[df["ATTEMPT"] == attempt].copy()
     if exclude_census:
         df = df[df["CENSUS_NO"] != 16179].copy()
     return parse_data(df)
@@ -259,13 +261,22 @@ with st.sidebar.expander("…or upload a file"):
 
 exclude_census = st.sidebar.checkbox("Exclude census no. 16179", value=True)
 
+attempt = st.sidebar.radio(
+    "Attempt",
+    options=[1, 2],
+    index=0,
+    format_func=lambda a: f"Attempt {a}",
+    horizontal=True,
+    help="Attempt 1 = first sitting. Attempt 2 = repeat candidates.",
+)
+
 try:
     if uploaded is not None:
-        raw = load_uploaded(uploaded.getvalue(), exclude_census)
+        raw = load_uploaded(uploaded.getvalue(), exclude_census, attempt)
         source_name = uploaded.name
     elif selected_file:
         fp = folder / selected_file
-        raw = load_data(str(fp), fp.stat().st_mtime, exclude_census)
+        raw = load_data(str(fp), fp.stat().st_mtime, exclude_census, attempt)
         source_name = selected_file
     else:
         st.title("AL Results Dashboard")
@@ -274,6 +285,11 @@ try:
         st.stop()
 except Exception as e:  # noqa: BLE001
     st.error(f"Could not read the file: {e}")
+    st.stop()
+
+if raw.empty:
+    st.title("Advanced Level Results Dashboard")
+    st.warning(f"No **Attempt {attempt}** records found in **{source_name}**.")
     st.stop()
 
 st.sidebar.divider()
@@ -312,8 +328,10 @@ streams_only = zone_df[zone_df["ZONE"] != "ZONE SUMMARY"]
 # HEADER + KPIs
 # ------------------------------------------------------------------
 st.title("Advanced Level Results Dashboard")
-st.caption(f"Source: **{source_name}** · {len(df):,} first-attempt candidates · "
-           f"{df['SCHOOL CODE'].nunique():,} schools")
+st.caption(
+    f"Source: **{source_name}** · Attempt **{attempt}** · "
+    f"{len(df):,} candidates · {df['SCHOOL CODE'].nunique():,} schools"
+)
 
 k1, k2, k3, k4, k5, k6 = st.columns(6)
 k1.metric("Applicants", f"{int(overall['APP']):,}")
@@ -473,11 +491,11 @@ with tab_data:
     })
     e1, e2 = st.columns(2)
     e1.download_button("⬇️ Full Excel report (all sheets)", report,
-                       file_name="AL2025_Comprehensive_Summary.xlsx",
+                       file_name=f"AL2025_Comprehensive_Summary_Attempt{attempt}.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                        width="stretch")
     e2.download_button("⬇️ Cleaned data (CSV)", df.to_csv(index=False).encode("utf-8"),
-                       file_name="AL2025_cleaned.csv", mime="text/csv",
+                       file_name=f"AL2025_cleaned_Attempt{attempt}.csv", mime="text/csv",
                        width="stretch")
     st.subheader("Cleaned data")
     # Mixed-type columns (e.g. numbers mixed with "+") break Arrow, so show them as text
